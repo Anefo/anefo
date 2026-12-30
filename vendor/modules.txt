@@ -5,7 +5,7 @@ github.com/anefo/rebundle/inputs
 github.com/anefo/rebundle/internal/program
 github.com/anefo/rebundle/ios
 github.com/anefo/rebundle/reads
-# github.com/anefo/runner v0.0.0-20261230150552-8f661c797239
+# github.com/anefo/runner v0.0.0-20261230162032-4558b9a3948d
 ## explicit; go 1.27.5
 github.com/anefo/runner/command
 github.com/anefo/runner/internal/atomicfile
