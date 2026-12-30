@@ -3,6 +3,7 @@ package redact
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +15,8 @@ import (
 )
 
 const hidden = "***"
+
+const quotes = "\"'`"
 
 // shortest is the shortest value we look for. Hiding every "1" or "no" would make a log
 // unreadable, and nobody can keep a secret in it.
@@ -30,7 +33,57 @@ var plainWords = []string{
 // react-native-config prints the whole file in this line on iOS, also the short values.
 var printedFile = regexp.MustCompile(`read dotenv \{.*`)
 
-var entry = regexp.MustCompile(`^\s*(?:export\s+)?[\w.-]+\s*=\s*(.*?)\s*$`)
+// keyStart is where a key of the file begins, up to its value.
+var keyStart = regexp.MustCompile(`(?m)^[ \t]*(?:export[ \t]+)?([\w.-]+)[ \t]*=[ \t]*`)
+
+// How the shell reads a value: parts without a space between them, each with its own rules.
+const (
+	variable  = `\$(?:\{[^}]*\}|[A-Za-z_]\w*)`
+	shellPart = `"((?:\\.|[^"\\])*)"|\$?'([^']*)'|\\\r?\n|\\(.)|(` + variable + `)|([^\s"'\\])`
+)
+
+var (
+	// A value in quotes can have a comment after it, and more than one line, such as a private key.
+	quoted = regexp.MustCompile("(?s)^(?:\"((?:\\\\.|[^\"\\\\])*)\"|'([^']*)'|`([^`]*)`)")
+	// The shell ends a value at one of ; & | and other tools do not.
+	wholeValue = regexp.MustCompile(`(?s)^(?:` + shellPart + `)+`)
+	shellValue = regexp.MustCompile(`(?s)^(?:` + strings.Replace(shellPart, `([^\s`, `([^\s;&|`, 1) + `)+`)
+	shellParts = regexp.MustCompile("(?s)" + shellPart)
+	// In double quotes a backslash works only before these, and before the end of a line.
+	inDoubleQuotes = regexp.MustCompile("\\\\(?:\r?\n|[\"$`\\\\])|" + variable)
+
+	anyEscape         = regexp.MustCompile(`(?s)\\(.)`)
+	escapedOrVariable = regexp.MustCompile(`\\\$|` + variable)
+
+	anyComment    = regexp.MustCompile(`#`)
+	spacedComment = regexp.MustCompile(`\s#`)
+	// Line breaks that are written as text.
+	lineBreaks = strings.NewReplacer(`\r\n`, "\n", `\n`, "\n", `\r`, "\n")
+)
+
+// withVariables is what the tools do that know variables, but no other rules of the shell.
+func withVariables(value string, valueOf func(string) string) string {
+	return escapedOrVariable.ReplaceAllStringFunc(value, func(found string) string {
+		if found[0] == '$' {
+			return os.Expand(found, valueOf)
+		}
+		return "$"
+	})
+}
+
+func readAsShell(value string, valueOf func(string) string) string {
+	var read strings.Builder
+	for _, part := range shellParts.FindAllStringSubmatch(value, -1) {
+		read.WriteString(inDoubleQuotes.ReplaceAllStringFunc(part[1], func(found string) string {
+			if found[0] == '$' {
+				return os.Expand(found, valueOf)
+			}
+			return strings.Trim(found[1:], "\r\n")
+		}))
+		read.WriteString(part[2] + part[3] + os.Expand(part[4], valueOf) + part[5])
+	}
+	return read.String()
+}
 
 // Values reads the values to hide from an env file. They stay in memory. A missing file
 // has none. Known are texts that are no secret, such as the name of the environment: a
@@ -44,16 +97,12 @@ func Values(path string, known ...string) ([]string, error) {
 		return nil, fmt.Errorf("read the env file to hide its values: %w", err)
 	}
 	var values []string
-	for line := range strings.Lines(string(content)) {
-		match := entry.FindStringSubmatch(line)
-		if match == nil {
-			continue
-		}
-		value := strings.Trim(match[1], `"'`)
+	for _, value := range readings(string(content)) {
+		word := strings.ToLower(strings.Trim(value, quotes))
 		isKnown := slices.ContainsFunc(known, func(text string) bool {
-			return strings.Contains(strings.ToLower(text), strings.ToLower(value))
+			return strings.Contains(strings.ToLower(text), word)
 		})
-		if len(value) < shortest || isKnown || slices.Contains(plainWords, strings.ToLower(value)) {
+		if len(word) < shortest || isKnown || slices.Contains(plainWords, word) {
 			continue
 		}
 		// The same value as Xcode, the shell and Objective-C write it.
@@ -62,19 +111,70 @@ func Values(path string, known ...string) ([]string, error) {
 			strings.ReplaceAll(value, `"`, `\"`),
 			escapeForShell(value))
 	}
-	slices.SortFunc(values, func(a, b string) int { return len(b) - len(a) }) // a value can be part of another
-	return slices.Compact(values), nil
+	slices.Sort(values)
+	values = slices.Compact(values)
+	slices.SortStableFunc(values, func(a, b string) int { return len(b) - len(a) }) // a value can be part of another
+	return values, nil
+}
+
+// readings returns each value in every way that a tool can read it. The tools do not agree
+// about comments and quotes, and to hide too much is better than to show a secret.
+func readings(content string) []string {
+	earlier := map[string]string{} // by key, for a value such as "$USER:password"
+	found := readingsWith(content, earlier, func(name string) string { return cmp.Or(earlier[name], os.Getenv(name)) })
+	clear(earlier)
+	found = append(found,
+		readingsWith(content, earlier, func(name string) string { return cmp.Or(os.Getenv(name), earlier[name]) })...)
+	for _, value := range found { // a log has one line at a time
+		for line := range strings.Lines(value) {
+			found = append(found, strings.TrimSpace(line))
+			for part := range strings.Lines(lineBreaks.Replace(line)) {
+				found = append(found, strings.TrimSpace(part))
+			}
+		}
+	}
+	return found
+}
+
+// readingsWith also writes the value of each key to earlier.
+func readingsWith(content string, earlier map[string]string, lookUp func(string) string) []string {
+	var found []string
+	valueOf := func(name string) string {
+		name, fallback, _ := strings.Cut(name, ":-")
+		return cmp.Or(lookUp(name), fallback)
+	}
+	// From each key on, because a quote that does not close must not hide the next keys from us.
+	for _, at := range keyStart.FindAllStringSubmatchIndex(content, -1) {
+		name, rest := content[at[2]:at[3]], content[at[1]:]
+		line, _, _ := strings.Cut(rest, "\n")
+		inShell := readAsShell(shellValue.FindString(rest), valueOf)
+		values := []string{inShell, readAsShell(wholeValue.FindString(rest), valueOf)}
+		// Some tools start a comment at every #, and some only after a space.
+		for _, text := range []string{line, anyComment.Split(line, 2)[0], spacedComment.Split(line, 2)[0]} {
+			text = strings.TrimSpace(text)
+			values = append(values, text, strings.Trim(text, quotes))
+		}
+		if match := quoted.FindStringSubmatch(rest); match != nil {
+			values = append(values, match[1]+match[2]+match[3], // only one of them is there
+				anyEscape.ReplaceAllString(match[1], "$1"))
+		}
+		for _, value := range values {
+			found = append(found, value, os.Expand(value, valueOf), withVariables(value, valueOf))
+		}
+		earlier[name] = inShell
+	}
+	return found
 }
 
 func escapeForShell(value string) string {
-	var escaped strings.Builder
+	var result strings.Builder
 	for _, letter := range value {
 		if !strings.ContainsRune("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-./", letter) {
-			escaped.WriteRune('\\')
+			result.WriteRune('\\')
 		}
-		escaped.WriteRune(letter)
+		result.WriteRune(letter)
 	}
-	return escaped.String()
+	return result.String()
 }
 
 // Text returns the text without the values.
