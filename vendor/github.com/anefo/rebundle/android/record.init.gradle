@@ -1,0 +1,64 @@
+// Writes down how the project makes the JavaScript of one variant, as its own Gradle task
+// would do it. It has no passwords and no keys in it.
+allprojects { module ->
+    module.plugins.withId('com.android.application') {
+        def components = module.extensions.getByName('androidComponents')
+        def variant = System.getProperty('rebundle.variant')
+        module.tasks.register('rebundleRecord') {
+            def name = "createBundle${variant.capitalize()}JsAndAssets"
+            // We look for the task as late as possible, because React Native adds it late. A debug
+            // build has none.
+            dependsOn { module.tasks.names.contains(name) ? [name] : [] }
+            // Gradle would save the task for later builds, and it cannot do that with a project.
+            // It then only builds without that cache once.
+            notCompatibleWithConfigurationCache('it asks other tasks for their options')
+            doLast {
+                def record = [:]
+                try {
+                    def task = module.tasks.findByName(name)
+                    if (task != null) record = rebundleRecord(task, module, components)
+                } catch (Throwable problem) {
+                    record = [problem: problem.toString()] // the build itself is fine, so it must not fail
+                }
+                new File(System.getProperty('rebundle.output')).text = groovy.json.JsonOutput.toJson(record)
+            }
+        }
+    }
+}
+
+def rebundleRecord(task, module, components) {
+    def path = { value -> value.orNull?.asFile?.path }
+    def record = [
+        root        : path(task.root),
+        node        : task.nodeExecutableAndArgs.get(),
+        cli         : path(task.cliFile),
+        command     : task.bundleCommand.get(),
+        entry       : path(task.entryFile),
+        config      : path(task.bundleConfig),
+        asset       : task.bundleAssetName.get(),
+        minify      : task.minifyEnabled.get(),
+        dev         : task.devEnabled.get(),
+        resetCache  : task.resetMetroCacheBeforeBundling.get(),
+        extra       : task.extraPackagerArgs.get(),
+        bundleFolder: path(task.jsBundleDir),
+        imageFolder : path(task.resourcesDir),
+        module      : module.projectDir.path,
+        project     : module.rootProject.projectDir.path,
+        sdk         : components.sdkComponents.sdkDirectory.get().asFile.path,
+        buildTools  : module.extensions.getByName('android').buildToolsVersion,
+        java        : System.getProperty('java.home'),
+    ]
+    // Its name is in the JavaScript. With Hermes there is another one in the end.
+    def isHermes = task.hermesEnabled.get()
+    def folder = isHermes ? path(task.jsIntermediateSourceMapsDir) : path(task.jsSourceMapsDir)
+    record.sourceMap = new File(folder, record.asset + (isHermes ? '.packager.map' : '.map')).path
+    if (isHermes) {
+        // React Native's own function knows where the compiler is.
+        def utils = task.class.classLoader.loadClass('com.facebook.react.utils.PathUtils')
+        def find = utils.getDeclaredMethod('detectOSAwareHermesCommand', File, String)
+        find.accessible = true
+        record.hermes = [find.invoke(null, task.root.get().asFile, task.hermesCommand.get())]
+        record.hermesFlags = task.hermesFlags.get()
+    }
+    return record
+}

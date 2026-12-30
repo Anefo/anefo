@@ -1,0 +1,19 @@
+// Asks the Android plugin for every variant of every app module and writes them as JSON.
+def variants = Collections.synchronizedList([])
+
+allprojects { module ->
+    module.plugins.withId('com.android.application') {
+        def components = module.extensions.getByName('androidComponents')
+        components.onVariants(components.selector().all()) { variant ->
+            variants << [module: module.path, name: variant.name, flavor: variant.flavorName ?: '', buildType: variant.buildType]
+        }
+    }
+}
+
+// Gradle also runs this script for included builds, such as React Native's own plugin.
+// Only the main build, which has no parent, may write the result.
+if (gradle.parent == null) {
+    gradle.projectsEvaluated {
+        new File(System.getProperty('anefo.output')).text = groovy.json.JsonOutput.toJson(variants)
+    }
+}
