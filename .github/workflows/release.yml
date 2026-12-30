@@ -33,4 +33,7 @@ jobs:
         env:
           VERSION: ${{ github.ref_name }}
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$VERSION" dist/* --title "$VERSION" --notes-file "releases/$VERSION.md" --verify-tag
+        run: |
+          # A version such as v0.2.0-beta.1 is only for who asks for it. install.sh takes the latest other one.
+          case $VERSION in *-*) kind=--prerelease ;; *) kind=--latest ;; esac
+          gh release create "$VERSION" dist/* --title "$VERSION" --notes-file "releases/$VERSION.md" --verify-tag "$kind"

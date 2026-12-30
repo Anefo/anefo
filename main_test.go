@@ -22,6 +22,8 @@ func TestRun(t *testing.T) {
 		{"build --project . --environment staging --platforms android", "", 2, "", "create it with the command 'init'"},
 		{"build", `{"project":".","environment":"staging","platforms":["android"]}`, 2, "", "create it with the command 'init'"},
 		{"build", `{"nonsense":1}`, 2, "", "nonsense"},
+		{"build init", "", 2, "", "use 'anefo init'"},
+		{"build init --yes", "", 2, "", "use 'anefo init'"},
 		{"ship", "", 2, "", `there is no command "ship"`},
 		{"--nonsense", "", 2, "", `there is no command "--nonsense"`},
 	}
