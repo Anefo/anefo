@@ -32,6 +32,11 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	case "help":
 		return command.Run(ctx, runner, []string{"--help"}, stdin, stdout, stderr)
 	case "build":
+		// For runner alone this is a command. Here it must not look like a build that worked.
+		if len(args) > 1 && args[1] == "init" {
+			_, _ = fmt.Fprintln(stderr, "error: 'anefo build' has no command \"init\", use 'anefo init'")
+			return exitInvalid
+		}
 		return command.Run(ctx, runner, args[1:], stdin, stdout, stderr)
 	case "version", "--version", "-version", "-v":
 		if _, err := fmt.Fprintln(stdout, "anefo", version); err != nil {

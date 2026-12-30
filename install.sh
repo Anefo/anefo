@@ -52,6 +52,16 @@ main() {
   mv -f "$folder/.anefo.new" "$folder/anefo"
 
   echo "Installed $("$folder/anefo" --version) in $folder"
+  first=$(command -v anefo || true)
+  case ":$PATH:" in
+    *":$folder:"*)
+      # Another copy that comes first in the PATH would hide this one.
+      if [ -n "$first" ] && ! [ "$first" -ef "$folder/anefo" ]; then
+        echo "warning: your terminal still uses the other anefo in $first" >&2
+        echo "Delete that one, or install in its folder: ANEFO_INSTALL=\"$(dirname "$first")\"" >&2
+        return
+      fi ;;
+  esac
   case ":$PATH:" in
     *":$folder:"*) echo "Start with 'anefo init' in the folder of your app." ;;
     *)
