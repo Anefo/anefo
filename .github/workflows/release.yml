@@ -35,5 +35,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           # A version such as v0.2.0-beta.1 is only for who asks for it. install.sh takes the latest other one.
-          case $VERSION in *-*) kind=--prerelease ;; *) kind=--latest ;; esac
+          # A fix for an old version must not become the latest one: that is the highest.
+          versions=$(gh release list --exclude-drafts --exclude-pre-releases --limit 100 --json tagName --jq '.[].tagName')
+          highest=$(printf '%s\n' "$versions" "$VERSION" | sort -V | tail -1)
+          case $VERSION in
+            *-*) kind=--prerelease ;;
+            "$highest") kind=--latest ;;
+            *) kind=--latest=false ;;
+          esac
           gh release create "$VERSION" dist/* --title "$VERSION" --notes-file "releases/$VERSION.md" --verify-tag "$kind"
