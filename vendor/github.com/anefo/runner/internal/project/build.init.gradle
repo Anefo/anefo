@@ -1,0 +1,20 @@
+// Asks the Android plugin where it puts the APKs of one variant, and writes that as JSON
+// after they are built. The place and the names differ between projects.
+allprojects { module ->
+    module.plugins.withId('com.android.application') {
+        def components = module.extensions.getByName('androidComponents')
+        def wanted = components.selector().withName(System.getProperty('anefo.variant'))
+        components.onVariants(wanted) { variant ->
+            def apk = variant.artifacts.class.classLoader.loadClass('com.android.build.api.artifact.SingleArtifact$APK')
+            def folder = variant.artifacts.get(apk.getField('INSTANCE').get(null))
+            module.tasks.register('anefoFindApks') {
+                inputs.files(folder) // so it runs after the task that makes them
+                doLast {
+                    def built = new groovy.json.JsonSlurper().parse(folder.get().file('output-metadata.json').asFile)
+                    def apks = built.elements.collect { [file: folder.get().file(it.outputFile).asFile.path, isSplit: !it.filters.empty] }
+                    new File(System.getProperty('anefo.output')).text = groovy.json.JsonOutput.toJson(apks)
+                }
+            }
+        }
+    }
+}

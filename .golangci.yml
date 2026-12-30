@@ -1,0 +1,25 @@
+version: "2"
+
+linters:
+  default: standard
+  enable:
+    - errorlint
+    - gocritic
+    - gosec
+    - misspell
+    - nilerr
+    - revive
+    - unconvert
+    - unparam
+    - wrapcheck
+  exclusions:
+    presets: [std-error-handling]
+  settings:
+    wrapcheck:
+      ignore-package-globs:
+        - github.com/anefo/*
+
+formatters:
+  enable:
+    - gofumpt
+    - goimports
