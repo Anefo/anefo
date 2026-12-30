@@ -23,18 +23,35 @@ const quotes = "\"'`"
 const shortest = 4
 
 // plainWords are settings and no secrets. A log uses them too: hiding "error" would hide
-// why a build failed.
+// why a build failed, and we look for some of them ourselves to find the reason.
 var plainWords = []string{
 	"true", "false", "null", "none", "undefined", "auto", "default", "enabled", "disabled",
-	"error", "warn", "warning", "info", "debug", "trace", "verbose", "silent",
+	"build", "task", "module", "failed", "failure", "exception", "error", "warn", "warning", "info", "debug", "trace", "verbose", "silent",
 	"development", "staging", "production", "release", "test", "testing", "local", "localhost", "http", "https",
 }
 
 // react-native-config prints the whole file in this line on iOS, also the short values.
 var printedFile = regexp.MustCompile(`read dotenv \{.*`)
 
-// keyStart is where a key of the file begins, up to its value.
-var keyStart = regexp.MustCompile(`(?m)^[ \t]*(?:export[ \t]+)?([\w.-]+)[ \t]*=[ \t]*`)
+// keyStart is where a key of the file begins, up to its value. dotenv also knows "KEY: value".
+var keyStart = regexp.MustCompile(`(?m)^[ \t]*(?:export[ \t]+)?([\w.-]+)(?:[ \t]*=[ \t]*|:[ \t]+)`)
+
+// secondWord comes after the first word of a value without quotes, such as "Task Manager".
+// For the shell it is a command then, and the key gets no value. With any sign in it, such as
+// > or = or ;, the key can get one, so only a plain word counts.
+var secondWord = regexp.MustCompile(`^[ \t]+([\pL\pN][^\s=;&|<>\\]*)(?:\s|$)`)
+
+// keepsKeys are the commands after which a key keeps its value, in bash or in sh.
+var keepsKeys = []string{
+	"export", "readonly", "declare", "typeset", "local", "eval", "exec", "set", "unset", "shift", "trap", "times",
+	"source", "break", "continue", "return", "exit",
+}
+
+// hasNoValue reports whether the shell gives a key no value, by what comes after its first word.
+func hasNoValue(after string) bool {
+	match := secondWord.FindStringSubmatch(after)
+	return match != nil && !slices.Contains(keepsKeys, match[1])
+}
 
 // How the shell reads a value: parts without a space between them, each with its own rules.
 const (
@@ -144,15 +161,22 @@ func readingsWith(content string, earlier map[string]string, lookUp func(string)
 		return cmp.Or(lookUp(name), fallback)
 	}
 	// From each key on, because a quote that does not close must not hide the next keys from us.
+	content = strings.TrimPrefix(content, "\ufeff") // some editors on Windows write it
 	for _, at := range keyStart.FindAllStringSubmatchIndex(content, -1) {
 		name, rest := content[at[2]:at[3]], content[at[1]:]
 		line, _, _ := strings.Cut(rest, "\n")
-		inShell := readAsShell(shellValue.FindString(rest), valueOf)
-		values := []string{inShell, readAsShell(wholeValue.FindString(rest), valueOf)}
+		isExported := strings.Contains(content[at[0]:at[2]], "export")
+		var values []string
+		for _, pattern := range []*regexp.Regexp{shellValue, wholeValue} {
+			word := pattern.FindString(rest)
+			if isExported || !hasNoValue(rest[len(word):]) {
+				values = append(values, readAsShell(word, valueOf))
+			}
+		}
 		// Some tools start a comment at every #, and some only after a space.
-		for _, text := range []string{line, anyComment.Split(line, 2)[0], spacedComment.Split(line, 2)[0]} {
+		for _, text := range []string{spacedComment.Split(line, 2)[0], anyComment.Split(line, 2)[0], line} {
 			text = strings.TrimSpace(text)
-			values = append(values, text, strings.Trim(text, quotes))
+			values = append(values, strings.Trim(text, quotes), text)
 		}
 		if match := quoted.FindStringSubmatch(rest); match != nil {
 			values = append(values, match[1]+match[2]+match[3], // only one of them is there
@@ -161,7 +185,7 @@ func readingsWith(content string, earlier map[string]string, lookUp func(string)
 		for _, value := range values {
 			found = append(found, value, os.Expand(value, valueOf), withVariables(value, valueOf))
 		}
-		earlier[name] = inShell
+		earlier[name] = values[0] // as the shell reads it, or else all of it up to a comment
 	}
 	return found
 }

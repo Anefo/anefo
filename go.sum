@@ -1,4 +1,4 @@
 github.com/anefo/rebundle v0.0.0-20261230133831-23a8954aeba3 h1:O1PhgReP5h/UPb6cWWeQsgjli2rAYZcyBQRlK7aFVg4=
 github.com/anefo/rebundle v0.0.0-20261230133831-23a8954aeba3/go.mod h1:u8Az0PdSJWmd66zzOkiDAfdFXHon8dp5Vu2yTC577r8=
-github.com/anefo/runner v0.0.0-20261230150552-8f661c797239 h1:onA0LFCoat+v/4oTL9IRikFbyBYxwYaY4kNUHE3WwRo=
-github.com/anefo/runner v0.0.0-20261230150552-8f661c797239/go.mod h1:nkvZHd0PQrVSIhcZCtMd6Gi38h9bK6jnRLvtK9Evsv8=
+github.com/anefo/runner v0.0.0-20261230162032-4558b9a3948d h1:9ODEy47Z1O33v8WkNmgBp5Y7ejuKVngb5M/b+tH+wrU=
+github.com/anefo/runner v0.0.0-20261230162032-4558b9a3948d/go.mod h1:nkvZHd0PQrVSIhcZCtMd6Gi38h9bK6jnRLvtK9Evsv8=
